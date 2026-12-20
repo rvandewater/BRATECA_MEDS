@@ -1,0 +1,23 @@
+# suMEDS enrichment rules for the BRATECA code metadata (https://github.com/rvandewater/suMEDS).
+#
+# pyproject.toml registers this file with suMEDS under the spec's name, `BRATECA`, and the spec's
+# `sumeds_enrich` post-stage names it, so `meds-extract-run spec=BRATECA output_dir=$MEDS_OUTPUT_DIR`
+# applies it after the ETL. For an existing build:
+#
+#   suMEDS-enrich $MEDS_OUTPUT_DIR --rules BRATECA
+#
+# BRATECA 1.0 records no code of a standard vocabulary: exams, drugs, solutions, procedures, diets,
+# routes and discharge motives are names as each hospital spells them, in Portuguese, and the release
+# includes neither NoHarm's drug ids nor exam codes. So there is nothing for an `ontology` rule to
+# validate, and the names have no structure a `hierarchy` rule could follow. The rules are empty: the
+# stage records the enrichment in `dataset.json` and adds nothing to `metadata/codes.parquet`.
+#
+# The natural first rule is a `crosswalk` from the 66 exam names (`LAB//<exam>//<unit>`) to LOINC, as
+# a table hosted in sumeds-ontologies (README, "Enriching code metadata with suMEDS").
+schema: sumeds-rules/0.1
+
+ontology: []
+
+hierarchy: []
+
+crosswalk: []

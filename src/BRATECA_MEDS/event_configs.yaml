@@ -1,0 +1,388 @@
+# The MESSY (MEDS-Extract Specification Syntax YAML) file for BRATECA, the Brazilian Tertiary Care Dataset
+# (PhysioNet, v1.0): 73,040 adult admissions with prescriptions at 10 hospitals in two Brazilian states.
+#
+# This one file is the ETL: `etl:` supplies the run settings and the stages around the canonical
+# MEDS-Extract stages, every other top-level key except `_defaults` and `sources` is a raw table whose
+# rows become MEDS events, and `sources:` (at the end) says where the raw data comes from. It is
+# registered with MEDS-Extract's generic runner under the name `BRATECA` (the `MEDS_extract.pipelines`
+# entry point in pyproject.toml). BRATECA is credentialed; with a PhysioNet account that has signed its
+# data use agreement, the whole ETL, download included, is:
+#
+#     meds-extract-run spec=BRATECA output_dir=$MEDS_OUTPUT_DIR
+#
+# and over a release downloaded by hand:
+#
+#     meds-extract-run spec=BRATECA do_download=false input_dir=$RAW_INPUT_DIR output_dir=$MEDS_OUTPUT_DIR
+#
+# Dataset notes that shape the mapping below (README, "Modelling choices and caveats"). Release facts
+# are from the PhysioNet page, the LREC 2022 paper (its Table 2 is the column dictionary) and the
+# extraction SQL of https://github.com/noharm-ai/brateca:
+#
+#   * A subject is one patient: `Patient_ID` within its hospital network. The release's date
+#     anonymizer (`B1 Date Anonymizer.ipynb` in that repository) shifts every date 5 to 10 years forward
+#     by one offset per `Patient_ID`, so the admissions of a patient share a timeline, birth included;
+#     in v1.0 every patient's admissions fall within 271 days of each other, the extraction window.
+#     (The paper says instead that each admission was shifted on its own; the release contradicts it.)
+#     `Patient_ID` numbers are shared by hospitals H1 to H7 only: H8, H9 and H10 number their patients
+#     independently, and a number they share with another hospital is a different person. The subject
+#     is therefore `10 * Patient_ID + network` (`_subject` below); the admission is on every event as
+#     `admission_id`.
+#   * Every time is a timestamp (`%Y-%m-%d %H:%M:%S.fff`), except the discharges of one hospital (H10),
+#     which are dates written at 00:00:00. A discharge at exactly midnight is placed at 23:59:59 of its
+#     date, the latest time it can have happened, as OMOP-MEDS places an event without a time of day;
+#     at 00:00:00 those discharges come before the admission on 1,776 stays. No other hospital records a
+#     discharge at midnight.
+#   * The release quotes a field only when it holds a double quote, so commas and line breaks split a
+#     few records of B1_Admission and B1_PrescriptionItem; the `brateca_pre_meds` pre-stage repairs them
+#     (README, "Data notes"). Every other table is read as released.
+#   * Codes keep the source's Portuguese vocabulary (exam, drug, route and discharge-motive names as
+#     recorded): no standard terminology is claimed where the release does not give one.
+#   * Free text is not extracted: the prescription items' `Note`, `(Intervention)_Note` and `Time`
+#     (administration times typed by hand) columns, and the partial demo of clinical notes
+#     (`B1_ClinicalNote_demo.csv`). The release documents name removal for the clinical notes only.
+#   * Every event describes its codes in `metadata/codes.parquet` through a `_metadata: _self:` block (a
+#     template over the event's own columns that names the source column); tests/test_config.py checks
+#     that. A literal code is quoted (`'"MEDS_BIRTH"'`) so that a `_self` block can attach to it.
+
+etl:
+  # `meds-extract-run` defaults the dataset name to the registered entry-point name; this makes the
+  # spec self-describing when it is run by path. Keep it equal to the entry-point name.
+  dataset_name: BRATECA
+  # Delete the <output_dir>/<stage> dirs after a successful run; keep: "overrides=['cleanup_intermediates=false']"
+  cleanup_intermediates: true
+  n_subjects_per_shard: 10000
+  # Written to `metadata/dataset.json`, from the release's PhysioNet page. Keep the URI's version in
+  # step with `sources.dataset_version`.
+  license: PhysioNet Credentialed Health Data License 1.5.0
+  description_uri: https://physionet.org/content/brateca/1.0/
+  # The ids of the release that events carry besides the subject (the patient): the admission
+  # (`Admission_ID`, on every event but the static ones) and the prescription (`Prescription_ID`, on
+  # every event of a prescription and its items).
+  raw_source_id_columns: [admission_id, prescription_id]
+  # The hospital (`Hospital_ID`, labels `H1` to `H10` the release assigned): the admission's on
+  # HOSPITAL_ADMISSION, the prescription's on PRESCRIPTION. They differ on 39,590 of the 518,420
+  # prescriptions of v1.0.
+  site_id_columns: [hospital_id]
+  # Before the canonical stages: `brateca_pre_meds` (`BRATECA_MEDS.pre_MEDS`, registered in
+  # pyproject.toml's `MEDS_transforms.stages`) repairs the malformed records and checks the ids the
+  # subject is built from. MEDS-Extract then splits the subjects (patients) 80/10/10 into train, tuning
+  # and held_out, so all admissions of a patient are in one split.
+  pre_stages:
+    - brateca_pre_meds
+  # After the canonical stages, in this order:
+  # 1. suMEDS's `sumeds_link_unit_siblings` gives codes that differ only in their last `//<unit>`
+  #    part (`LAB//Creatinina//mg/dL`, `LAB//Creatinina//mg/dl`) the code without it as a parent,
+  #    with a row of its own; a code whose unit was not recorded (`…//UNK`) joins its item's siblings.
+  #    With `link_single_units`, a code ending in its unit gets its stem also when its item has one unit.
+  # 2. `sumeds_normalize_units` writes every `unit` in UCUM (suMEDS's shared table); the spelling as
+  #    recorded stays in `unit_source_value`, and an unknown spelling is kept as it is.
+  # 3. `sumeds_enrich` adds vocabulary tags, titles and parent codes from `sumeds_rules.yaml` and
+  #    records the result in `dataset.json` under `sumeds_enrichment`. If it cannot (no internet, say),
+  #    the ETL still succeeds, unenriched, and `suMEDS-enrich <output_dir>` finishes it later.
+  # suMEDS's contract tests (tests/test_sumeds_rules.py) check this order.
+  post_stages:
+    - sumeds_link_unit_siblings:
+        link_single_units: true
+    - sumeds_normalize_units
+    - sumeds_enrich: { rules: BRATECA }
+
+# Fields inherited by every table: the subject is the patient, `10 * Patient_ID + network`, where the
+# network is the hospitals that share a `Patient_ID` numbering: 1 for H1 to H7, 2 for H8, 3 for H9 and 4
+# for H10 (`BRATECA_MEDS.pre_MEDS.NETWORK`, which the pre-stage checks every row against). Every row of
+# an admission has a hospital of the same network (prescriptions written at another hospital included),
+# so all its events get the same subject.
+_defaults:
+  subject_id: >-
+    $Patient_ID::int * 10 + (4 if $Hospital_ID == "H10" else (3 if $Hospital_ID == "H9"
+    else (2 if $Hospital_ID == "H8" else 1)))
+
+# One row per admission: the patient's demographics and the admission's start and end.
+B1_Admission:
+  _table:
+    cols:
+      # The discharge time; a discharge written as a date (00:00:00, hospital H10) at 23:59:59 of it.
+      _discharge: >-
+        ($Discharge_Date::"%Y-%m-%d %H:%M:%S%.f" + 1::days - 1::seconds)
+        if /00:00:00(\.0+)?$/ in $Discharge_Date
+        else $Discharge_Date::"%Y-%m-%d %H:%M:%S%.f"
+  birth:
+    code: '"MEDS_BIRTH"'
+    time: '$Birth_Date::"%Y-%m-%d"'
+    _metadata:
+      _self:
+        description: >-
+          "Birth (MEDS standard code; B1_Admission.Birth_Date)"
+  # Static: the release records them on each admission; a patient's admissions agree but for a few
+  # (29 patients of v1.0 have two sexes, 26 two birth dates), who get both.
+  sex:
+    code: f"SEX//{$Sex}"
+    time: null
+    _metadata:
+      _self:
+        description: f"Sex {$Sex} (B1_Admission.Sex)"
+  skin_color:
+    code: f"SKIN_COLOR//{$Skin_Color}"
+    time: null
+    _metadata:
+      _self:
+        description: >-
+          f"Skin color (raça/cor) {$Skin_Color} (B1_Admission.Skin_Color; Sem Informação: not recorded)"
+  admission:
+    code: '"HOSPITAL_ADMISSION"'
+    time: '$Admission_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    hospital_id: $Hospital_ID
+    _metadata:
+      _self:
+        description: '"Hospital admission (B1_Admission.Admission_Date)"'
+  # The release has no time for weight and height (the paper lists Weight_Date and Height_Date, which
+  # are not in v1.0), so they sit at the admission. Their units are not recorded; the values (median
+  # 75 and 167, 1st to 99th percentile 42 to 130 and 147 to 190) are kilograms and centimetres. A weight
+  # of 0 is not a measurement and is left out.
+  weight:
+    code: '"WEIGHT" if $Weight::?float64 > 0'
+    time: '$Admission_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    numeric_value: $Weight::?float64
+    _metadata:
+      _self:
+        description: '"Body weight (B1_Admission.Weight; no measurement time released, placed at admission)"'
+        unit: '"kg"'
+  height:
+    code: '"HEIGHT" if $Height::?float64 > 0'
+    time: '$Admission_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    numeric_value: $Height::?float64
+    _metadata:
+      _self:
+        description: '"Body height (B1_Admission.Height; no measurement time released, placed at admission)"'
+        unit: '"cm"'
+  discharge:
+    code: f"HOSPITAL_DISCHARGE//{$Discharge_Motive}"
+    time: $_discharge
+    admission_id: $Admission_ID::int
+    _metadata:
+      _self:
+        description: f"Hospital discharge, motive {$Discharge_Motive} (B1_Admission.Discharge_Motive)"
+  # The motives are never padded with whitespace in v1.0, so the code and the test read them as recorded.
+  # In-hospital death: a discharge motive that begins with óbito (death), in any of the release's 14
+  # spellings (`ÓBITO SEM NECROPSIA…`, `OBITO COM DECLARAÇÃO…`, `Óbito`). Motives that mention a fetal or
+  # newborn death on the mother's discharge (`ALTA … ÓBITO …`) are not hers. The release links no
+  # death registry, so an admission without MEDS_DEATH is not known to be alive afterwards.
+  death:
+    # Case-insensitive, spelled out as classes (MESSY-synth can generate a match for those, not for `(?i)`).
+    code: '"MEDS_DEATH" if /^[OoÓó][Bb][Ii][Tt][Oo]/ in $Discharge_Motive'
+    time: $_discharge
+    admission_id: $Admission_ID::int
+    _metadata:
+      _self:
+        description: >-
+          "Death in hospital (MEDS standard code; B1_Admission.Discharge_Motive begins with óbito)"
+
+# Laboratory results: one row per result, all numeric. Exam names carry no vocabulary; 13 of the 66
+# are recorded in more than one unit (`mg/dL` and `mg/dl`, say), so the unit is the code's last part.
+B1_Exam:
+  _table:
+    cols:
+      # Text stripped of surrounding whitespace: dftly has no strip function, so the extract takes the
+      # text from the first to the last non-whitespace character, null when there is none (`[\s\S]` spans
+      # line breaks; it is `(?s).` without the inline flag, for which MESSY-synth cannot generate a match).
+      # 5,419 exam names of v1.0 carry surrounding whitespace, which would otherwise make codes of their own.
+      _exam: extract /\S(?:[\s\S]*\S)?/ from $Exam_Name
+      # The unit stripped the same way, `UNK` where it is missing or blank (` `): as
+      # MEDS-Extract compares units when it writes `codes.parquet` (stripped, blanks dropped), so the
+      # code's unit and the `unit` metadata agree.
+      _unit: '(extract /\S(?:[\s\S]*\S)?/ from $Unit) ?? "UNK"'
+  lab:
+    code: f"LAB//{$_exam}//{$_unit}"
+    time: '$Exam_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    numeric_value: $Value::?float64
+    _metadata:
+      _self:
+        # The unit in brackets, which `sumeds_link_unit_siblings` removes to describe the stem
+        # `LAB//<exam>`: an exam's codes then share one description, that of its `UNK` code.
+        description: >-
+          f"Laboratory result: {$_exam} [{$_unit}] (B1_Exam.Exam_Name, Unit)" if $_unit != "UNK"
+          else f"Laboratory result: {$_exam} (B1_Exam.Exam_Name, Unit)"
+        # The row's own unit, which is also the code's last part (none for an `UNK` code);
+        # MEDS-Extract strips it.
+        unit: $Unit
+
+# Prescription headers: one row per prescription, written at `Prescription_Date`, with the ward
+# categories it was written in and NoHarm's pharmacy review.
+B1_Prescription:
+  # numeric_value: the outlier score NoHarm's prescription-review model gave the prescription ("the
+  # higher the score, the more unusual the prescription"). The release's counts of items by kind
+  # (Antibiotics, High_Alert, Controlled, Tube, Not_Default, Different_Drugs, Score_One..Three,
+  # Interventions, Complications, Alerts, Alert_Exams) are not extracted: they summarize the items,
+  # which are extracted one by one, and NoHarm's model.
+  prescription:
+    code: '"PRESCRIPTION"'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    numeric_value: $Prescription_Score::?float64
+    prescription_id: $Prescription_ID
+    hospital_id: $Hospital_ID
+    _metadata:
+      _self:
+        description: >-
+          "Prescription written (B1_Prescription.Prescription_Date); value: NoHarm prescription outlier
+          score (Prescription_Score, higher is more unusual)"
+  # The ward categories of the prescription (the paper: "Whether or not the prescription is for a … ward"),
+  # labels BRATECA derived from the ward names. A prescription can be in several, or in none ("normal").
+  # The flags are written TRUE or FALSE, which the CSV reader types as booleans.
+  ward_public:
+    code: '"WARD//PUBLICLY_FUNDED" if $Public'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in a publicly funded ward (B1_Prescription.Public)"'
+  ward_surgical:
+    code: '"WARD//SURGICAL" if $Surgical'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in a surgical (recovery) ward (B1_Prescription.Surgical)"'
+  ward_intensive_care:
+    code: '"WARD//INTENSIVE_CARE" if $IC'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in an intensive care ward (B1_Prescription.IC)"'
+  ward_obstetrics:
+    code: '"WARD//OBSTETRICS" if $Obstetrics'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in an obstetrics ward (B1_Prescription.Obstetrics)"'
+  ward_emergency:
+    code: '"WARD//EMERGENCY" if $Emergency'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in an emergency ward (B1_Prescription.Emergency)"'
+  ward_ambulatory:
+    code: '"WARD//AMBULATORY" if $Ambulatory'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in an ambulatory ward (B1_Prescription.Ambulatory)"'
+  ward_covid19:
+    code: '"WARD//COVID-19" if $`COVID-19`'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: '"Prescription written in a COVID-19 ward (B1_Prescription.COVID-19)"'
+  # A pharmacist reviewed the prescription (`Pharmacy_Assessment` = `s`, sim). Unreviewed
+  # prescriptions (`0`) carry an `Assessment_Date` too, which is not a review and is not extracted.
+  pharmacy_assessment:
+    code: '"PHARMACY_ASSESSMENT" if $Pharmacy_Assessment::str == "s"'
+    time: '$Assessment_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: >-
+          "Prescription reviewed by a pharmacist (B1_Prescription.Pharmacy_Assessment, at Assessment_Date)"
+
+# Prescription items: the drugs, solutions, procedures and diets of a prescription, one row per item,
+# timed at the prescription's `Prescription_Date` (the release has no administration record). The item
+# kind comes from `Source`. 47.5% of the items in v1.0 have no `Drug_Name` (the release does not
+# include NoHarm's drug id): with nothing to name them, they are left out.
+B1_PrescriptionItem:
+  _table:
+    joins:
+      B1_Prescription:
+        key: Prescription_ID
+        cols: [Prescription_Date]
+    cols:
+      # The item kind: Medicamentos, Soluções, Proced/Exames and Dieta or Dietas (two hospitals' spellings).
+      _kind: >-
+        "MEDICATION" if $Source == "Medicamentos"
+        else ("SOLUTION" if $Source == "Soluções"
+        else ("PROCEDURE" if $Source == "Proced/Exames"
+        else ("DIET" if /^Dietas?$/ in $Source else $Source)))
+      # The item name stripped of surrounding whitespace (null when blank, which drops the row); 144,946
+      # names of v1.0 are padded. The intervention motive likewise (28 padded).
+      _name: extract /\S(?:[\s\S]*\S)?/ from $Drug_Name
+      _intervention_motive: extract /\S(?:[\s\S]*\S)?/ from $`(Intervention)_Motive`
+  # numeric_value: `Normalized_Dosage`, the dose of one administration "converted to a single numerical
+  # unit" per item; the unit itself is not released. `Dosage` (as prescribed, unit not released), the
+  # `Daily_Frequency` and the `Administration_Route` (as recorded, abbreviated or not) stay on the event.
+  item:
+    code: f"{$_kind}//{$_name}"
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    numeric_value: $Normalized_Dosage::?float64
+    dose: $Dosage::?float64
+    daily_frequency: $Daily_Frequency::?float64
+    route: $Administration_Route
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: >-
+          f"Prescribed {$_kind::str} item: {$_name} (B1_PrescriptionItem.Drug_Name, at the prescription's
+          Prescription_Date); value: dose per administration, normalized to the item's unit (Normalized_Dosage)"
+  # The date the item is to be stopped.
+  suspension:
+    code: f"{$_kind}_SUSPENSION//{$_name}"
+    time: '$Suspension_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: >-
+          f"Prescribed {$_kind::str} item {$_name} to be suspended (B1_PrescriptionItem.Suspension_Date)"
+  # The patient is allergic to the item (`Allergy` = `S`, sim; the other hospitals record `N` or nothing).
+  allergy:
+    code: 'f"ALLERGY//{$_kind}//{$_name}" if $Allergy::str == "S"'
+    time: '$Prescription_Date::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: >-
+          f"Patient allergic to prescribed {$_kind::str} item {$_name} (B1_PrescriptionItem.Allergy)"
+  # A pharmacist's intervention on the item, flagged with NoHarm's decision support, by its motive.
+  # text_value: the intervention's status as recorded, one letter (`a`, `n`, `j`, `x`, `s` or `0`) whose
+  # meaning the release does not document. Whether it was a prescription error or saved costs stays on
+  # the event (booleans). The motive is `UNK` on the 103 interventions without one.
+  pharmacist_intervention:
+    code: f"PHARMACIST_INTERVENTION//{$_intervention_motive ?? 'UNK'}"
+    time: '$`(Intervention)_Date`::"%Y-%m-%d %H:%M:%S%.f"'
+    admission_id: $Admission_ID::int
+    text_value: $`(Intervention)_Status`::str
+    intervention_error: $`(Intervention)_Error`
+    intervention_cost: $`(Intervention)_Cost`
+    prescription_id: $Prescription_ID
+    _metadata:
+      _self:
+        description: >-
+          f"Pharmacist intervention on a prescription item, motive {$_intervention_motive ?? 'not
+          recorded'} (B1_PrescriptionItem.(Intervention)_Motive, at (Intervention)_Date); text: status"
+
+sources:
+  # The raw BRATECA release version this ETL targets. It is stamped into the output's `dataset.json`
+  # and interpolated into the entry below.
+  dataset_version: "1.0"
+  dataset:
+    # BRATECA is credentialed: a PhysioNet account with the project's signed data use agreement.
+    - type: physionet
+      base_url: https://physionet.org/files/brateca/${sources.dataset_version}
+      username: ${oc.env:DATASET_DOWNLOAD_USERNAME}
+      password: ${oc.env:DATASET_DOWNLOAD_PASSWORD}

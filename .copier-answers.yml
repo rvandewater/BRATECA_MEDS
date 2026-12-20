@@ -1,0 +1,13 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: 0.1.0-3-gf7b99ea
+_src_path: gh:Medical-Event-Data-Standard/ETL_MEDS_Template
+author_email: r.p.vandewater@gmail.com
+author_name: Robin van de Water
+dataset_name: BRATECA
+github_org: rvandewater
+github_repo: BRATECA_MEDS
+has_demo: false
+package_description: An ETL to extract the BRATECA (Brazilian Tertiary Care Dataset)
+    into the MEDS format.
+package_name: BRATECA_MEDS
+pypi_name: BRATECA-MEDS

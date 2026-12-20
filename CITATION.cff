@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+title: "BRATECA-MEDS"
+message: >-
+  If you use this software, please cite it using the metadata from this file.
+type: software
+authors:
+  - name: "Robin van de Water"
+    email: "r.p.vandewater@gmail.com"
+repository-code: "https://github.com/rvandewater/BRATECA_MEDS"
+abstract: >
+  An ETL to extract the BRATECA (Brazilian Tertiary Care Dataset) into the MEDS format. Built on MEDS-Extract; the package registers a MESSY
+  configuration file that maps the raw BRATECA data to the MEDS format.
+license: MIT
