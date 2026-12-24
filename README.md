@@ -331,9 +331,8 @@ without regenerating the baseline.
 Set up a [PyPI trusted publisher](https://docs.pypi.org/trusted-publishers/) for this repository (see
 [the template's instructions](https://github.com/Medical-Event-Data-Standard/ETL_MEDS_Template#pypi)),
 then push a version tag (e.g. `git tag 0.1.0 && git push origin 0.1.0`): the release workflow builds,
-publishes to PyPI and creates a signed GitHub release. Optionally archive releases on
-[Zenodo](https://docs.github.com/en/repositories/archiving-a-github-repository/referencing-and-citing-content)
-for a citable DOI, and update `CITATION.cff`.
+publishes to PyPI and creates a signed GitHub release. Zenodo archives each
+GitHub release ([`.zenodo.json`](.zenodo.json) holds its metadata); see [Citation](#citation).
 
 This repository was generated from the
 [ETL_MEDS_Template](https://github.com/Medical-Event-Data-Standard/ETL_MEDS_Template) copier template;
@@ -348,16 +347,59 @@ None yet.
 
 ## Citation
 
-If you use BRATECA, cite the dataset, its paper and PhysioNet:
+If you use this ETL, cite this software and the dataset you built with it.
 
-- Dias, H., & Ulbrich, A. H. D. P. d. (2022). BRATECA (Brazilian Tertiary Care Dataset): a Clinical
-    Information Dataset for the Portuguese Language (version 1.0). PhysioNet.
-    https://doi.org/10.13026/cmab-j041
-- Consoli, B., dos Santos, H. D. P., Ulbrich, A. H. D. P. S., Vieira, R., & Bordini, R. H. (2022). BRATECA
-    (Brazilian Tertiary Care Dataset): a Clinical Information Dataset for the Portuguese Language. In
-    Proceedings of the Language Resources and Evaluation Conference (LREC 2022), 5609–5616.
-    https://aclanthology.org/2022.lrec-1.602
-- Goldberger, A. L., et al. (2000). PhysioBank, PhysioToolkit, and PhysioNet. Circulation, 101(23),
-    e215–e220.
+**This ETL.** Every GitHub release of this repository is archived on [Zenodo](https://zenodo.org/); the DOI that
+covers all versions will be added here after the first archived release. GitHub's *Cite this repository* button
+reads [`CITATION.cff`](CITATION.cff).
 
-To cite this ETL, see [`CITATION.cff`](CITATION.cff).
+```bibtex
+@software{vandewater2026bratecameds,
+  author = {van de Water, Robin},
+  title = {{BRATECA-MEDS}: a {MEDS-Extract} {ETL} for the {Brazilian} {Tertiary} {Care} {Dataset}},
+  year = {2026},
+  url = {https://github.com/rvandewater/BRATECA_MEDS}
+}
+```
+
+**BRATECA**, as its [PhysioNet page](https://physionet.org/content/brateca/1.0/) asks: the dataset, its paper and
+PhysioNet's standard citation.
+
+- Dias, H., & Ulbrich, A. H. D. P. d. (2022). BRATECA (Brazilian Tertiary Care Dataset): a Clinical Information Dataset for the Portuguese Language (version 1.0). PhysioNet. RRID:SCR_007345. <https://doi.org/10.13026/cmab-j041>
+- Consoli, B., dos Santos, H. D. P., Ulbrich, A. H. D. P. S., Vieira, R., & Bordini, R. H. (2022). BRATECA (Brazilian Tertiary Care Dataset): a Clinical Information Dataset for the Portuguese Language. In Proceedings of the Thirteenth Language Resources and Evaluation Conference (LREC 2022), 5609–5616. <https://aclanthology.org/2022.lrec-1.602/>
+- Pollard, T., Moody, B. E., Lehman, L., Gow, B., Fernandes, C., Xie, C., Johnson, A., Mark, R. G., & Heldt, T. (2026). PhysioNet as a global platform for biomedical research. Nature Health, 1(8), 792–795. <https://doi.org/10.1038/s44360-026-00096-z>
+
+```bibtex
+@misc{dias2022brateca,
+  author = {Dias, Henrique and Ulbrich, Ana Helena Dias Pereira dos},
+  title = {{BRATECA} ({Brazilian} {Tertiary} {Care} {Dataset}): a Clinical Information Dataset for the {Portuguese} Language},
+  howpublished = {PhysioNet},
+  note = {Version 1.0. RRID:SCR\_007345},
+  year = {2022},
+  doi = {10.13026/cmab-j041},
+  url = {https://doi.org/10.13026/cmab-j041}
+}
+
+@inproceedings{consoli-etal-2022-brateca,
+  title = {{BRATECA} ({B}razilian Tertiary Care Dataset): a Clinical Information Dataset for the {P}ortuguese Language},
+  author = {Consoli, Bernardo and dos Santos, Henrique D. P. and Ulbrich, Ana Helena D. P. S. and Vieira, Renata and Bordini, Rafael H.},
+  booktitle = {Proceedings of the Thirteenth Language Resources and Evaluation Conference},
+  month = jun,
+  year = {2022},
+  address = {Marseille, France},
+  publisher = {European Language Resources Association},
+  url = {https://aclanthology.org/2022.lrec-1.602/},
+  pages = {5609--5616}
+}
+
+@article{pollard2026physionet,
+  author = {Pollard, Tom and Moody, Benjamin and Lehman, Li-wei and Gow, Brian and Fernandes, Chrystinne and Xie, Chen and Johnson, Alistair and Mark, Roger and Heldt, Thomas},
+  title = {{PhysioNet} as a global platform for biomedical research},
+  journal = {Nature Health},
+  volume = {1},
+  number = {8},
+  pages = {792--795},
+  year = {2026},
+  doi = {10.1038/s44360-026-00096-z}
+}
+```
